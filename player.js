@@ -8,11 +8,14 @@
       this.dash = null;
       this.hasProxy = false;
       this.proxyBaseUrl = '';
+      this.ipProxyBaseUrl = '';
       this.mode = 'auto'; // 'auto' | 'proxy' | 'direct'
       this.currentChannel = null;
       this.currentViaProxy = false;
+      this.currentProxyKind = 'direct'; // 'direct' | 'local' | 'worker' | 'ip-fallback'
       this.watchdogTimer = null;
       this.retriedWithProxy = false;
+      this.retriedWithIpProxy = false;
       this.playSession = 0;
 
       this.callbacks = {
@@ -51,6 +54,45 @@
       this.proxyBaseUrl = cleaned;
     }
 
+    setIpProxyBaseUrl(url) {
+      const cleaned = String(url || '').trim().replace(/\/+$/, '');
+      this.ipProxyBaseUrl = cleaned;
+    }
+
+    isDirectIpUrl(rawUrl) {
+      try {
+        const host = new URL(rawUrl).hostname.replace(/^\[|\]$/g, '');
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true;
+        if (host.includes(':')) return true;
+        return false;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    isWorkersDevProxy() {
+      return /\.workers\.dev$/i.test(this.proxyBaseUrl.replace(/^https?:\/\//i, '').split('/')[0] || '');
+    }
+
+    selectProxyBase(targetUrl, forceIpProxy = false) {
+      if (!this.proxyBaseUrl && !this.ipProxyBaseUrl) {
+        return { base: '', kind: 'local' };
+      }
+      if (forceIpProxy && this.ipProxyBaseUrl) {
+        return { base: this.ipProxyBaseUrl, kind: 'ip-fallback' };
+      }
+      if (this.isDirectIpUrl(targetUrl) && this.ipProxyBaseUrl) {
+        return { base: this.ipProxyBaseUrl, kind: 'ip-fallback' };
+      }
+      if (this.proxyBaseUrl) {
+        return { base: this.proxyBaseUrl, kind: 'worker' };
+      }
+      if (this.ipProxyBaseUrl) {
+        return { base: this.ipProxyBaseUrl, kind: 'ip-fallback' };
+      }
+      return { base: '', kind: 'local' };
+    }
+
     setMode(mode) {
       if (mode === 'auto' || mode === 'proxy' || mode === 'direct') {
         this.mode = mode;
@@ -62,13 +104,14 @@
       return this.video.canPlayType('application/vnd.apple.mpegurl') !== '';
     }
 
-    buildProxyUrl(channel, overrideUrl) {
+    buildProxyUrl(channel, overrideUrl, forceIpProxy = false) {
       const target = overrideUrl || channel.url;
       const params = new URLSearchParams();
       params.set('url', target);
       if (channel.userAgent) params.set('ua', channel.userAgent);
       if (channel.referrer) params.set('ref', channel.referrer);
-      return `${this.proxyBaseUrl}/api/proxy?${params.toString()}`;
+      const selected = this.selectProxyBase(target, forceIpProxy);
+      return `${selected.base}/api/proxy?${params.toString()}`;
     }
 
     shouldUseProxy(channel) {
@@ -99,7 +142,7 @@
       }
     }
 
-    startWatchdog(sessionId) {
+    startWatchdog(sessionId, timeoutMs = 14000) {
       this.clearWatchdog();
       this.watchdogTimer = setTimeout(() => {
         if (sessionId !== this.playSession) return;
@@ -110,9 +153,10 @@
           this.callbacks.onState('error', {
             message: 'El canal tardó demasiado en responder. Puede estar fuera de línea o bloqueado en tu región.',
             viaProxy: this.currentViaProxy,
+            proxyKind: this.currentProxyKind,
           });
         }
-      }, 14000);
+      }, timeoutMs);
     }
 
     destroyEngines() {
@@ -153,6 +197,7 @@
       this.destroyEngines();
       this.currentChannel = channel;
       this.retriedWithProxy = Boolean(options.forceProxy);
+      this.retriedWithIpProxy = Boolean(options.forceIpProxy);
 
       if (channel.format === 'unsupported') {
         this.callbacks.onState('unsupported', {
@@ -165,17 +210,34 @@
         this.callbacks.onState('error', {
           message: 'Este canal transmite por HTTP sin cifrar y Safari/navegadores bloquean contenido mixto en páginas HTTPS. Activa el filtro "HTTPS" en la pestaña Canales para ver los más de 9,100 canales compatibles.',
           viaProxy: false,
+          proxyKind: 'direct',
         });
         return;
       }
 
       const useProxy = options.forceProxy ? this.hasProxy : this.shouldUseProxy(channel);
       this.currentViaProxy = useProxy;
-      const streamUrl = useProxy ? this.buildProxyUrl(channel) : channel.url;
+
+      if (useProxy) {
+        const selected = this.selectProxyBase(channel.url, Boolean(options.forceIpProxy));
+        this.currentProxyKind = selected.kind;
+        if (this.isDirectIpUrl(channel.url) && selected.kind === 'worker' && this.isWorkersDevProxy() && !this.ipProxyBaseUrl) {
+          this.callbacks.onState('error', {
+            message: 'Este canal transmite desde una IP directa y Cloudflare Workers bloquea IPs numéricas (error 1003). Configura un "Proxy de respaldo (IPs directas)" en Ajustes para cambiar automáticamente.',
+            viaProxy: true,
+            proxyKind: 'worker',
+          });
+          return;
+        }
+      } else {
+        this.currentProxyKind = 'direct';
+      }
+
+      const streamUrl = useProxy ? this.buildProxyUrl(channel, undefined, Boolean(options.forceIpProxy)) : channel.url;
 
       this._updateMediaSession(channel);
-      this.callbacks.onState('loading', { viaProxy: useProxy });
-      this.startWatchdog(sessionId);
+      this.callbacks.onState('loading', { viaProxy: useProxy, proxyKind: this.currentProxyKind });
+      this.startWatchdog(sessionId, this.currentProxyKind === 'ip-fallback' ? 35000 : 14000);
 
       if (channel.format === 'dash') {
         this._playDash(channel, streamUrl, useProxy, sessionId);
@@ -310,17 +372,29 @@
 
     _tryFallbackToProxy(sessionId, _reason) {
       if (sessionId !== this.playSession) return false;
+      if (!this.currentChannel || this.currentChannel.format === 'unsupported') return false;
+
       if (
         this.mode === 'auto' &&
         this.hasProxy &&
         !this.currentViaProxy &&
-        !this.retriedWithProxy &&
-        this.currentChannel &&
-        this.currentChannel.format !== 'unsupported'
+        !this.retriedWithProxy
       ) {
         this.play(this.currentChannel, { forceProxy: true });
         return true;
       }
+
+      // Si falló vía Worker principal (por ejemplo redirección a una IP directa) y hay proxy de respaldo para IPs, reintentar automáticamente
+      if (
+        this.currentViaProxy &&
+        this.currentProxyKind === 'worker' &&
+        this.ipProxyBaseUrl &&
+        !this.retriedWithIpProxy
+      ) {
+        this.play(this.currentChannel, { forceProxy: true, forceIpProxy: true });
+        return true;
+      }
+
       return false;
     }
 

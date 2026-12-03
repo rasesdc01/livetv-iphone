@@ -60,3 +60,11 @@ npx wrangler deploy
 1. Al terminar el despliegue, Wrangler te dará una URL HTTPS como `https://livetv-proxy.<tu-usuario>.workers.dev`.
 2. Abre LiveTV en tu iPhone → pestaña **Ajustes** → **Proxy HTTPS en la nube (Cloudflare Worker)**, pega la URL y pulsa **Guardar y probar**.
 3. *(Opcional)* Si quieres que quede preconfigurada para cualquier dispositivo sin pegarla manualmente, coloca esa URL en `DEFAULT_REMOTE_PROXY_URL` al inicio de `app.js` y haz `git push`.
+
+### 3.1 Respaldo automático para canales por IP directa (Render — gratis)
+
+Cloudflare Workers bloquea conexiones `fetch()` hacia direcciones IP numéricas directas (error 1003, como ocurre con FUTV). El repositorio incluye [`render.yaml`](./render.yaml) para desplegar `server.py` gratis en **Render**:
+
+1. Entra a [https://render.com/deploy?repo=https://github.com/rasesdc01/livetv-iphone](https://render.com/deploy?repo=https://github.com/rasesdc01/livetv-iphone) e inicia sesión con GitHub.
+2. Crea el Blueprint `livetv-ip-proxy` (plan gratuito) y copia la URL HTTPS generada (por ejemplo `https://livetv-ip-proxy.onrender.com`).
+3. Pégala en LiveTV → **Ajustes → Proxy de respaldo para IPs directas** (o en `DEFAULT_IP_PROXY_URL` dentro de `app.js`). La app usará Cloudflare Workers para todos los dominios y cambiará automáticamente al proxy de Render solo para canales con IP directa.

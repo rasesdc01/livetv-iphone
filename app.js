@@ -3,6 +3,7 @@
 
   const DEFAULT_PLAYLIST_URL = 'https://iptv-org.github.io/iptv/index.m3u';
   const DEFAULT_REMOTE_PROXY_URL = 'https://livetv-proxy.livetv-proxy.workers.dev';
+  const DEFAULT_IP_PROXY_URL = '';
   const STORAGE_KEYS = {
     favorites: 'livetv_v1_favorites',
     recents: 'livetv_v1_recents',
@@ -10,6 +11,7 @@
     streamMode: 'livetv_v1_stream_mode',
     playlistUrl: 'livetv_v1_playlist_url',
     proxyUrl: 'livetv_v1_proxy_url',
+    ipProxyUrl: 'livetv_v1_ip_proxy_url',
     desktopExpanded: 'livetv_v1_desktop_expanded',
   };
 
@@ -93,6 +95,7 @@
     streamMode: localStorage.getItem(STORAGE_KEYS.streamMode) || 'auto',
     playlistUrl: localStorage.getItem(STORAGE_KEYS.playlistUrl) || DEFAULT_PLAYLIST_URL,
     proxyUrl: localStorage.getItem(STORAGE_KEYS.proxyUrl) || DEFAULT_REMOTE_PROXY_URL,
+    ipProxyUrl: localStorage.getItem(STORAGE_KEYS.ipProxyUrl) || DEFAULT_IP_PROXY_URL,
     desktopExpanded: localStorage.getItem(STORAGE_KEYS.desktopExpanded) === '1',
     hasLocalBackend: false,
     proxyType: 'none', // 'none' | 'local' | 'remote'
@@ -186,6 +189,10 @@
     remoteProxyInput: document.getElementById('remote-proxy-input'),
     saveProxyBtn: document.getElementById('save-proxy-btn'),
     clearProxyBtn: document.getElementById('clear-proxy-btn'),
+    ipProxyInput: document.getElementById('ip-proxy-input'),
+    saveIpProxyBtn: document.getElementById('save-ip-proxy-btn'),
+    clearIpProxyBtn: document.getElementById('clear-ip-proxy-btn'),
+    ipProxyStatusDesc: document.getElementById('ip-proxy-status-desc'),
     statChannels: document.getElementById('stat-channels'),
     statCountries: document.getElementById('stat-countries'),
     statCategories: document.getElementById('stat-categories'),
@@ -593,11 +600,20 @@
       els.proxyStatusDesc.textContent =
         'Servidor proxy local activo (/api/proxy). Modo Inteligente evita bloqueos CORS y reproduce streams HTTP en iPhone y escritorio.';
     } else if (state.proxyType === 'remote') {
+      const hybridNote = state.ipProxyUrl
+        ? ' + respaldo automático para IPs directas activo.'
+        : ' (para canales con IP numérica como FUTV, añade un proxy de respaldo abajo).';
       els.proxyStatusDesc.textContent =
-        `Proxy HTTPS en la nube activo (${state.proxyUrl}). Reproduce canales HTTP y evita bloqueos CORS desde Wi-Fi o datos móviles.`;
+        `Proxy HTTPS en la nube activo (${state.proxyUrl})${hybridNote}`;
     } else {
       els.proxyStatusDesc.textContent =
         'Modo estático (sin proxy). Reproduce streams HTTPS directos con soporte CORS. Configura abajo tu Cloudflare Worker para ver canales HTTP en Wi-Fi o datos.';
+    }
+
+    if (els.ipProxyStatusDesc) {
+      els.ipProxyStatusDesc.textContent = state.ipProxyUrl
+        ? `Respaldo automático activo (${state.ipProxyUrl}): se usa solo cuando el canal apunta a una IP directa o el Worker principal falla.`
+        : 'Opcional: se usa automáticamente solo en canales que transmiten por IP numérica (como FUTV).';
     }
   }
 
@@ -607,6 +623,7 @@
     state.lanUrl = window.location.href.split('#')[0];
     window.LivePlayer.setHasProxy(false);
     window.LivePlayer.setProxyBaseUrl('');
+    window.LivePlayer.setIpProxyBaseUrl('');
 
     const host = (window.location.hostname || '').toLowerCase();
     const isKnownStaticHost =
@@ -639,8 +656,22 @@
       }
     }
 
+    const normalizedIpProxy = normalizeProxyBase(state.ipProxyUrl);
+    if (!connected && normalizedIpProxy) {
+      state.ipProxyUrl = normalizedIpProxy;
+      window.LivePlayer.setIpProxyBaseUrl(normalizedIpProxy);
+      if (!state.hasLocalBackend) {
+        state.hasLocalBackend = true;
+        state.proxyType = 'remote';
+        window.LivePlayer.setHasProxy(true);
+      }
+    }
+
     if (els.remoteProxyInput) {
       els.remoteProxyInput.value = state.proxyUrl || '';
+    }
+    if (els.ipProxyInput) {
+      els.ipProxyInput.value = state.ipProxyUrl || '';
     }
 
     if (els.installUrlText) {
@@ -1072,8 +1103,18 @@
       return;
     }
     els.playerToggleProxyBtn.classList.remove('hidden');
-    const proxyName = state.proxyType === 'remote' ? 'Proxy nube' : 'Proxy local';
-    els.playerRouteLabel.textContent = viaProxy ? `Ruta: ${proxyName}` : 'Ruta: Directo';
+    if (!viaProxy) {
+      els.playerRouteLabel.textContent = 'Ruta: Directo';
+      return;
+    }
+    const kind = window.LivePlayer && window.LivePlayer.currentProxyKind;
+    if (kind === 'ip-fallback') {
+      els.playerRouteLabel.textContent = 'Ruta: Proxy IP (auto)';
+    } else if (state.proxyType === 'remote') {
+      els.playerRouteLabel.textContent = 'Ruta: Proxy nube';
+    } else {
+      els.playerRouteLabel.textContent = 'Ruta: Proxy local';
+    }
   }
 
   function renderRelatedChannels(channel) {
@@ -1486,7 +1527,44 @@
       state.proxyUrl = DEFAULT_REMOTE_PROXY_URL;
       if (els.remoteProxyInput) els.remoteProxyInput.value = state.proxyUrl;
       await initServerInfo();
-      showToast('Proxy remoto quitado');
+      showToast('Proxy remoto restablecido');
+    });
+  }
+
+  if (els.saveIpProxyBtn) {
+    els.saveIpProxyBtn.addEventListener('click', async () => {
+      const normalized = normalizeProxyBase(els.ipProxyInput ? els.ipProxyInput.value : '');
+      if (!normalized) {
+        showToast('Ingresa una URL https:// válida (Render/Railway)');
+        return;
+      }
+      if (window.location.protocol === 'https:' && !normalized.startsWith('https://')) {
+        showToast('Usa una URL https:// para evitar bloqueo mixto');
+        return;
+      }
+      els.saveIpProxyBtn.disabled = true;
+      showToast('Probando proxy de respaldo (puede tardar si estaba dormido)…');
+      const info = await probeProxy(normalized, 25000);
+      els.saveIpProxyBtn.disabled = false;
+
+      state.ipProxyUrl = normalized;
+      localStorage.setItem(STORAGE_KEYS.ipProxyUrl, normalized);
+      if (els.ipProxyInput) els.ipProxyInput.value = normalized;
+      await initServerInfo();
+      if (state.currentChannel) {
+        window.LivePlayer.play(state.currentChannel);
+      }
+      showToast(info ? 'Proxy de respaldo IP conectado' : 'Guardado (se activará al despertar el servidor)');
+    });
+  }
+
+  if (els.clearIpProxyBtn) {
+    els.clearIpProxyBtn.addEventListener('click', async () => {
+      localStorage.removeItem(STORAGE_KEYS.ipProxyUrl);
+      state.ipProxyUrl = DEFAULT_IP_PROXY_URL;
+      if (els.ipProxyInput) els.ipProxyInput.value = state.ipProxyUrl;
+      await initServerInfo();
+      showToast('Proxy de respaldo IP quitado');
     });
   }
 

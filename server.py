@@ -144,16 +144,23 @@ def build_opener(use_tolerant_ssl: bool) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(*handlers)
 
 
-def build_proxy_url(target_url: str, ua: str = "", ref: str = "") -> str:
+def build_proxy_url(target_url: str, ua: str = "", ref: str = "", public_origin: str = "") -> str:
     params = [("url", target_url)]
     if ua:
         params.append(("ua", ua))
     if ref:
         params.append(("ref", ref))
-    return "/api/proxy?" + urllib.parse.urlencode(params)
+    prefix = public_origin.rstrip("/") if public_origin else ""
+    return f"{prefix}/api/proxy?" + urllib.parse.urlencode(params)
 
 
-def rewrite_hls_manifest(text: str, base_url: str, ua: str = "", ref: str = "") -> str:
+def rewrite_hls_manifest(
+    text: str,
+    base_url: str,
+    ua: str = "",
+    ref: str = "",
+    public_origin: str = "",
+) -> str:
     """Reescribe URIs en líneas y atributos URI="..." de manifiestos HLS."""
     out_lines = []
     for raw_line in text.splitlines():
@@ -166,14 +173,14 @@ def rewrite_hls_manifest(text: str, base_url: str, ua: str = "", ref: str = "") 
                 def _replace_attr(match: re.Match[str]) -> str:
                     prefix, rel_uri = match.group(1), match.group(2)
                     abs_uri = urllib.parse.urljoin(base_url, rel_uri)
-                    return f'{prefix}"{build_proxy_url(abs_uri, ua, ref)}"'
+                    return f'{prefix}"{build_proxy_url(abs_uri, ua, ref, public_origin)}"'
 
                 out_lines.append(URI_ATTR_RE.sub(_replace_attr, raw_line))
             else:
                 out_lines.append(raw_line)
         else:
             abs_uri = urllib.parse.urljoin(base_url, line)
-            out_lines.append(build_proxy_url(abs_uri, ua, ref))
+            out_lines.append(build_proxy_url(abs_uri, ua, ref, public_origin))
     return "\n".join(out_lines) + "\n"
 
 
@@ -232,8 +239,17 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
     def send_cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Range, Content-Type, Accept")
-        self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+        self.send_header("Access-Control-Allow-Headers", "Range, Origin, Content-Type, Accept")
+        self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type")
+
+    def get_public_origin(self) -> str:
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        if not host:
+            return ""
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if proto not in ("http", "https"):
+            proto = "https" if os.environ.get("RENDER") or os.environ.get("RAILWAY_ENVIRONMENT") else "http"
+        return f"{proto}://{host}"
 
     def send_json(self, status: int, payload: Dict[str, object]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -284,14 +300,16 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
     def handle_api_info(self) -> None:
         lan_ip = get_lan_ip()
         port = self.server.server_port
+        is_cloud = bool(os.environ.get("RENDER") or os.environ.get("RAILWAY_ENVIRONMENT"))
         self.send_json(
             200,
             {
-                "mode": "local",
+                "mode": "cloud-python" if is_cloud else "local",
                 "proxy": True,
+                "supports_ip": True,
                 "lan_ip": lan_ip,
                 "port": port,
-                "lan_url": f"http://{lan_ip}:{port}",
+                "lan_url": self.get_public_origin() if is_cloud else f"http://{lan_ip}:{port}",
             },
         )
 
@@ -402,7 +420,14 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
                 raw_manifest = b"".join(chunks)
                 text = raw_manifest.decode("utf-8", errors="replace")
                 if text.lstrip("\ufeff \t\r\n").startswith("#EXTM3U"):
-                    rewritten = rewrite_hls_manifest(text, final_url, ua=ua, ref=ref).encode("utf-8")
+                    public_origin = self.get_public_origin() if (os.environ.get("RENDER") or os.environ.get("RAILWAY_ENVIRONMENT") or self.headers.get("X-Forwarded-Proto") == "https") else ""
+                    rewritten = rewrite_hls_manifest(
+                        text,
+                        final_url,
+                        ua=ua,
+                        ref=ref,
+                        public_origin=public_origin,
+                    ).encode("utf-8")
                     self.send_response(200)
                     self.send_cors_headers()
                     self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
