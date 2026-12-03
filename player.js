@@ -113,12 +113,14 @@
       if (channel.referrer) params.set('ref', channel.referrer);
       const selected = this.selectProxyBase(target, forceIpProxy);
       let suffix = '';
-      try {
-        const m = new URL(target).pathname.match(/\.(m3u8|m3u|ts|m4s|mp4|aac|mp3|key|vtt|mpd)$/i);
-        if (m) suffix = `/stream.${m[1].toLowerCase()}`;
-      } catch (_) {}
-      if (!suffix && channel.format === 'hls') suffix = '/stream.m3u8';
-      else if (!suffix && channel.format === 'dash') suffix = '/stream.mpd';
+      if (selected.kind === 'worker') {
+        try {
+          const m = new URL(target).pathname.match(/\.(m3u8|m3u|ts|m4s|mp4|aac|mp3|key|vtt|mpd)$/i);
+          if (m) suffix = `/stream.${m[1].toLowerCase()}`;
+        } catch (_) {}
+        if (!suffix && channel.format === 'hls') suffix = '/stream.m3u8';
+        else if (!suffix && channel.format === 'dash') suffix = '/stream.mpd';
+      }
       return `${selected.base}/api/proxy${suffix}?${params.toString()}`;
     }
 

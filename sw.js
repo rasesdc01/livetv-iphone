@@ -1,4 +1,4 @@
-const CACHE_NAME = 'livetv-shell-v8';
+const CACHE_NAME = 'livetv-shell-v9';
 
 const SHELL_ASSETS = [
   './',
