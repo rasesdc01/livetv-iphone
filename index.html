@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LiveTV">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <title>LiveTV — IPTV para iPhone</title>
+
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="icons/favicon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="device-stage" class="device-stage">
+    <!-- Botón discreto solo visible en pantallas grandes para alternar marco iPhone / vista expandida -->
+    <button id="desktop-mode-toggle" class="desktop-mode-toggle" type="button" aria-label="Alternar vista iPhone o expandida">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="7" y="2" width="10" height="20" rx="2.5"></rect>
+        <line x1="11" y1="18" x2="13" y2="18"></line>
+      </svg>
+      <span id="desktop-mode-label">Vista expandida</span>
+    </button>
+
+    <div id="app-shell" class="app-shell">
+      <!-- Status Bar decorativo únicamente visible dentro del marco iPhone en escritorio -->
+      <div class="ios-status-bar" aria-hidden="true">
+        <span id="ios-clock" class="ios-clock">9:41</span>
+        <div class="ios-dynamic-island">
+          <span class="island-camera"></span>
+        </div>
+        <div class="ios-status-icons">
+          <svg viewBox="0 0 18 12" width="17" height="11" fill="currentColor">
+            <rect x="0" y="8" width="3" height="4" rx="1"></rect>
+            <rect x="4.5" y="5.5" width="3" height="6.5" rx="1"></rect>
+            <rect x="9" y="3" width="3" height="9" rx="1"></rect>
+            <rect x="13.5" y="0" width="3" height="12" rx="1"></rect>
+          </svg>
+          <svg viewBox="0 0 16 12" width="15" height="11" fill="currentColor">
+            <path d="M8 9.6a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8zm-3.6-2a5.2 5.2 0 0 1 7.2 0 .9.9 0 0 1-1.26 1.28 3.4 3.4 0 0 0-4.68 0A.9.9 0 0 1 4.4 7.6zm-2.8-2.9a9.2 9.2 0 0 1 12.8 0 .9.9 0 1 1-1.26 1.28 7.4 7.4 0 0 0-10.28 0A.9.9 0 1 1 1.6 4.7z"></path>
+          </svg>
+          <span class="ios-battery">
+            <span class="ios-battery-fill"></span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Toast estilo Dynamic Island -->
+      <div id="ios-toast" class="ios-toast" role="status" aria-live="polite"></div>
+
+      <!-- Contenedor principal de pestañas -->
+      <main id="views-container" class="views-container">
+        <!-- PESTAÑA 1: EXPLORAR -->
+        <section id="view-explore" class="view is-active" aria-label="Explorar">
+          <header class="nav-header" data-nav="explore">
+            <div class="nav-bar-compact">
+              <div class="nav-side"></div>
+              <span class="nav-compact-title">Explorar</span>
+              <div class="nav-side nav-side-right">
+                <button class="nav-icon-btn" id="explore-search-jump" type="button" aria-label="Buscar canales">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="7"></circle>
+                    <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="nav-large-title-wrap">
+              <h1 class="nav-large-title">Explorar</h1>
+              <span id="explore-live-pill" class="nav-live-pill">Cargando…</span>
+            </div>
+          </header>
+
+          <div class="view-scroll" id="explore-scroll">
+            <div id="explore-loading" class="loading-banner">
+              <div class="ios-spinner" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div class="loading-banner-text">
+                <strong>Cargando catálogo global de IPTV…</strong>
+                <span>Conectando con iptv-org/iptv</span>
+              </div>
+            </div>
+
+            <div id="explore-error" class="error-banner hidden">
+              <p id="explore-error-msg">No se pudo cargar la lista de canales.</p>
+              <button id="explore-retry-btn" class="ios-pill-btn primary" type="button">Reintentar</button>
+            </div>
+
+            <div id="explore-content" class="hidden">
+              <!-- Destacados En Vivo -->
+              <section class="section-block">
+                <div class="section-header">
+                  <h2>Destacados En Vivo</h2>
+                  <button class="section-link" id="see-all-hd-btn" type="button">Ver todos</button>
+                </div>
+                <div id="featured-carousel" class="hero-carousel"></div>
+              </section>
+
+              <!-- Vistos Recientemente -->
+              <section id="recent-section" class="section-block hidden">
+                <div class="section-header">
+                  <h2>Vistos recientemente</h2>
+                  <button class="section-link" id="see-all-recents-btn" type="button">Historial</button>
+                </div>
+                <div id="recent-carousel" class="recent-carousel"></div>
+              </section>
+
+              <!-- Categorías -->
+              <section class="section-block">
+                <div class="section-header">
+                  <h2>Categorías</h2>
+                  <button class="section-link" id="see-all-categories-btn" type="button">Ver todas</button>
+                </div>
+                <div id="explore-categories" class="category-grid"></div>
+              </section>
+
+              <!-- Países -->
+              <section class="section-block">
+                <div class="section-header">
+                  <h2>Por país</h2>
+                  <button class="section-link" id="see-all-countries-btn" type="button">Ver todos</button>
+                </div>
+                <div id="explore-countries" class="country-chips-grid"></div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <!-- PESTAÑA 2: CANALES -->
+        <section id="view-channels" class="view" aria-label="Canales">
+          <header class="nav-header nav-header-channels" data-nav="channels">
+            <div class="nav-bar-compact">
+              <div class="nav-side"></div>
+              <span class="nav-compact-title">Canales</span>
+              <div class="nav-side nav-side-right">
+                <button class="nav-icon-btn" id="channels-random-btn" type="button" aria-label="Canal aleatorio" title="Canal aleatorio">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="16 3 21 3 21 8"></polyline>
+                    <line x1="4" y1="20" x2="21" y2="3"></line>
+                    <polyline points="21 16 21 21 16 21"></polyline>
+                    <line x1="15" y1="15" x2="21" y2="21"></line>
+                    <line x1="4" y1="4" x2="9" y2="9"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div class="nav-large-title-wrap">
+              <h1 class="nav-large-title">Canales</h1>
+              <span id="channels-count-badge" class="nav-count-badge">0</span>
+            </div>
+
+            <!-- Barra de búsqueda estilo iOS -->
+            <div class="search-toolbar">
+              <div class="ios-search-field">
+                <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input id="channel-search-input" type="search" inputmode="search" placeholder="Canal, país o categoría…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+                <button id="channel-search-clear" class="search-clear-btn hidden" type="button" aria-label="Limpiar búsqueda">
+                  <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor">
+                    <path d="M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm3.18 10.62a.75.75 0 1 1-1.06 1.06L10 11.06l-2.12 2.12a.75.75 0 0 1-1.06-1.06L8.94 10 6.82 7.88a.75.75 0 0 1 1.06-1.06L10 8.94l2.12-2.12a.75.75 0 1 1 1.06 1.06L11.06 10l2.12 2.12z"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Chips de filtros rápidos -->
+            <div class="filter-strip" id="filter-strip">
+              <button id="filter-country-btn" class="filter-chip" type="button">
+                <span id="filter-country-label">País</span>
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="2 4 6 8 10 4"></polyline></svg>
+              </button>
+              <button id="filter-category-btn" class="filter-chip" type="button">
+                <span id="filter-category-label">Categoría</span>
+                <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="2 4 6 8 10 4"></polyline></svg>
+              </button>
+              <button id="filter-hd-btn" class="filter-chip" type="button" aria-pressed="false">HD</button>
+              <button id="filter-https-btn" class="filter-chip" type="button" aria-pressed="false">HTTPS</button>
+              <button id="filter-nogeo-btn" class="filter-chip" type="button" aria-pressed="false">Sin Geo</button>
+              <button id="filter-reset-btn" class="filter-chip filter-chip-clear hidden" type="button">Limpiar</button>
+            </div>
+          </header>
+
+          <!-- Lista virtual de canales -->
+          <div id="channels-scroll" class="channels-scroll">
+            <div id="channels-spacer" class="channels-spacer">
+              <div id="channels-window" class="channels-window"></div>
+            </div>
+            <div id="channels-empty" class="empty-state hidden">
+              <div class="empty-icon">📺</div>
+              <h3>Sin coincidencias</h3>
+              <p>No encontramos canales con los filtros seleccionados.</p>
+              <button id="channels-empty-reset" class="ios-pill-btn primary" type="button">Mostrar todos</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PESTAÑA 3: FAVORITOS -->
+        <section id="view-favorites" class="view" aria-label="Favoritos">
+          <header class="nav-header" data-nav="favorites">
+            <div class="nav-bar-compact">
+              <div class="nav-side"></div>
+              <span class="nav-compact-title">Favoritos</span>
+              <div class="nav-side nav-side-right">
+                <button id="favorites-clear-btn" class="nav-text-btn hidden" type="button">Vaciar</button>
+              </div>
+            </div>
+            <div class="nav-large-title-wrap">
+              <h1 class="nav-large-title">Favoritos</h1>
+            </div>
+            <div class="segmented-wrap">
+              <div class="ios-segmented" id="fav-segmented" role="tablist" aria-label="Biblioteca" style="--seg-count: 2; --seg-index: 0;">
+                <span class="seg-thumb" aria-hidden="true"></span>
+                <button class="seg-btn is-active" data-fav-tab="favorites" type="button" role="tab" aria-selected="true">Favoritos</button>
+                <button class="seg-btn" data-fav-tab="recents" type="button" role="tab" aria-selected="false">Recientes</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="view-scroll" id="favorites-scroll">
+            <div id="favorites-list-wrap" class="inset-section">
+              <div id="favorites-list" class="inset-grouped"></div>
+            </div>
+            <div id="favorites-empty" class="empty-state hidden">
+              <div class="empty-icon" id="favorites-empty-icon">★</div>
+              <h3 id="favorites-empty-title">Aún no tienes favoritos</h3>
+              <p id="favorites-empty-desc">Toca la estrella en cualquier canal para guardarlo aquí y acceder rápido.</p>
+              <button id="favorites-go-explore" class="ios-pill-btn primary" type="button">Explorar canales</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PESTAÑA 4: AJUSTES -->
+        <section id="view-settings" class="view" aria-label="Ajustes">
+          <header class="nav-header" data-nav="settings">
+            <div class="nav-bar-compact">
+              <div class="nav-side"></div>
+              <span class="nav-compact-title">Ajustes</span>
+              <div class="nav-side"></div>
+            </div>
+            <div class="nav-large-title-wrap">
+              <h1 class="nav-large-title">Ajustes</h1>
+            </div>
+          </header>
+
+          <div class="view-scroll settings-scroll" id="settings-scroll">
+            <!-- Instalar en iPhone + QR -->
+            <div class="settings-group">
+              <div class="settings-group-title">INSTALAR EN TU IPHONE</div>
+              <div class="inset-grouped install-card">
+                <div class="install-qr-row">
+                  <div id="qr-container" class="qr-box" aria-label="Código QR para abrir en iPhone"></div>
+                  <div class="install-info">
+                    <strong>Abre LiveTV en tu iPhone</strong>
+                    <p id="install-url-text" class="install-url">Detectando enlace…</p>
+                    <button id="copy-install-url-btn" class="ios-pill-btn small" type="button">Copiar enlace</button>
+                  </div>
+                </div>
+                <div class="install-steps">
+                  <div class="install-step"><span class="step-num">1</span><span>Escanea el QR o abre el enlace en <strong>Safari</strong> (misma red Wi-Fi).</span></div>
+                  <div class="install-step"><span class="step-num">2</span><span>Pulsa <strong>Compartir</strong> y elige <strong>Añadir a pantalla de inicio</strong>.</span></div>
+                  <div class="install-step"><span class="step-num">3</span><span>Ábrela desde tu pantalla de inicio como app nativa.</span></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Apariencia -->
+            <div class="settings-group">
+              <div class="settings-group-title">APARIENCIA</div>
+              <div class="inset-grouped settings-pad">
+                <div class="ios-segmented" id="theme-segmented" role="radiogroup" aria-label="Apariencia" style="--seg-count: 3; --seg-index: 1;">
+                  <span class="seg-thumb" aria-hidden="true"></span>
+                  <button class="seg-btn" data-theme-val="auto" type="button">Automático</button>
+                  <button class="seg-btn is-active" data-theme-val="dark" type="button">Oscuro</button>
+                  <button class="seg-btn" data-theme-val="light" type="button">Claro</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Modo de reproducción -->
+            <div class="settings-group">
+              <div class="settings-group-title">MODO DE REPRODUCCIÓN</div>
+              <div class="inset-grouped settings-pad">
+                <div class="ios-segmented" id="stream-mode-segmented" role="radiogroup" aria-label="Modo de reproducción" style="--seg-count: 3; --seg-index: 0;">
+                  <span class="seg-thumb" aria-hidden="true"></span>
+                  <button class="seg-btn is-active" data-stream-mode="auto" type="button">Inteligente</button>
+                  <button class="seg-btn" data-stream-mode="proxy" type="button">Proxy</button>
+                  <button class="seg-btn" data-stream-mode="direct" type="button">Directo</button>
+                </div>
+                <p id="proxy-status-desc" class="settings-footnote">Verificando servidor local…</p>
+              </div>
+            </div>
+
+            <!-- Lista M3U -->
+            <div class="settings-group">
+              <div class="settings-group-title">CATÁLOGO M3U</div>
+              <div class="inset-grouped">
+                <div class="settings-row">
+                  <span>Canales cargados</span>
+                  <strong id="stat-channels">0</strong>
+                </div>
+                <div class="settings-row">
+                  <span>Países disponibles</span>
+                  <strong id="stat-countries">0</strong>
+                </div>
+                <div class="settings-row">
+                  <span>Categorías</span>
+                  <strong id="stat-categories">0</strong>
+                </div>
+                <div class="settings-row settings-row-btn">
+                  <button id="refresh-playlist-btn" class="settings-action-btn" type="button">Actualizar lista ahora</button>
+                </div>
+              </div>
+              <div class="inset-grouped settings-pad mt-12">
+                <label class="input-label" for="custom-m3u-input">URL de lista M3U</label>
+                <input id="custom-m3u-input" class="ios-text-input" type="url" placeholder="https://iptv-org.github.io/iptv/index.m3u">
+                <div class="settings-btn-row">
+                  <button id="load-custom-m3u-btn" class="ios-pill-btn primary" type="button">Cargar lista</button>
+                  <button id="reset-m3u-btn" class="ios-pill-btn" type="button">Restaurar iptv-org</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Acerca de -->
+            <div class="settings-group">
+              <div class="settings-group-title">ACERCA DE</div>
+              <div class="inset-grouped">
+                <div class="settings-row">
+                  <span>Aplicación</span>
+                  <span class="text-secondary">LiveTV PWA</span>
+                </div>
+                <div class="settings-row">
+                  <span>Estética</span>
+                  <span class="text-secondary">iOS 26 Liquid Glass · Apple HIG</span>
+                </div>
+                <div class="settings-row">
+                  <span>Fuente de canales</span>
+                  <span class="text-secondary">iptv-org/iptv</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Efecto suave de borde inferior (scrollEdgeEffectStyle(.soft)) -->
+      <div class="scroll-edge-bottom" aria-hidden="true"></div>
+
+      <!-- MINI PLAYER PERSISTENTE -->
+      <div id="mini-player" class="mini-player hidden" role="region" aria-label="Reproductor minimizado">
+        <div id="mini-player-tap" class="mini-player-main">
+          <div id="mini-thumb" class="mini-thumb"></div>
+          <div class="mini-meta">
+            <div id="mini-title" class="mini-title">Canal</div>
+            <div id="mini-subtitle" class="mini-subtitle">
+              <span class="live-dot"></span>
+              <span id="mini-status-text">EN VIVO</span>
+            </div>
+          </div>
+        </div>
+        <div class="mini-actions">
+          <button id="mini-play-btn" class="mini-icon-btn" type="button" aria-label="Reproducir o pausar">
+            <svg id="mini-play-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+          </button>
+          <button id="mini-close-btn" class="mini-icon-btn" type="button" aria-label="Detener reproducción">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- TAB BAR ESTILO IPHONE (LIQUID GLASS FLOTANTE) -->
+      <nav id="tab-bar" class="tab-bar" aria-label="Navegación principal" style="--tab-index: 0;">
+        <div id="tab-glass-indicator" class="tab-glass-indicator" aria-hidden="true"></div>
+        <button class="tab-item is-active" data-tab="explore" type="button" aria-current="page">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9.5"></circle>
+            <polygon points="15.5 8.5 13.7 13.7 8.5 15.5 10.3 10.3 15.5 8.5" fill="currentColor" stroke="none"></polygon>
+          </svg>
+          <span>Explorar</span>
+        </button>
+        <button class="tab-item" data-tab="channels" type="button">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="5" width="19" height="13" rx="3"></rect>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+          </svg>
+          <span>Canales</span>
+        </button>
+        <button class="tab-item" data-tab="favorites" type="button">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.9 12 17.8 6.2 20.9 7.3 14.4 2.6 9.8 9.1 8.9 12 3"></polygon>
+          </svg>
+          <span>Favoritos</span>
+        </button>
+        <button class="tab-item" data-tab="settings" type="button">
+          <svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Ajustes</span>
+        </button>
+      </nav>
+
+      <!-- SHEET MODAL DEL REPRODUCTOR (APPLE TV / NOW PLAYING) -->
+      <section id="player-sheet" class="player-sheet" aria-label="Reproductor en vivo" aria-hidden="true">
+        <div class="sheet-grabber-bar" id="player-grabber">
+          <span class="sheet-grabber"></span>
+        </div>
+
+        <header class="player-header">
+          <button id="player-minimize-btn" class="player-circle-btn" type="button" aria-label="Minimizar reproductor">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div class="player-header-title">
+            <div class="player-live-tag" id="player-live-tag">
+              <span class="live-dot"></span>
+              <span id="player-status-label">EN VIVO</span>
+            </div>
+            <div id="player-header-name" class="player-header-name">Canal</div>
+          </div>
+
+          <button id="player-fav-btn" class="player-circle-btn" type="button" aria-label="Guardar en favoritos">
+            <svg id="player-fav-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 3 14.9 8.9 21.4 9.8 16.7 14.4 17.8 20.9 12 17.8 6.2 20.9 7.3 14.4 2.6 9.8 9.1 8.9 12 3"></polygon>
+            </svg>
+          </button>
+        </header>
+
+        <!-- Escenario de Video 16:9 -->
+        <div id="player-video-stage" class="player-video-stage">
+          <div id="player-ambient-glow" class="player-ambient-glow"></div>
+          <video id="tv-video" playsinline webkit-playsinline x-webkit-airplay="allow" preload="auto"></video>
+
+          <!-- Spinner iOS -->
+          <div id="player-spinner" class="player-overlay hidden">
+            <div class="ios-spinner large" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <span class="player-overlay-label">Conectando transmisión…</span>
+          </div>
+
+          <!-- Estado de pausa o requiere toque -->
+          <div id="player-tap-play" class="player-overlay hidden">
+            <button id="player-big-play-btn" class="big-play-btn" type="button" aria-label="Reproducir">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor">
+                <polygon points="7,4 20,12 7,20"></polygon>
+              </svg>
+            </button>
+            <span class="player-overlay-label">Toca para reproducir</span>
+          </div>
+
+          <!-- Error recuperable / Stream no compatible -->
+          <div id="player-error-overlay" class="player-overlay player-error-overlay hidden">
+            <div class="player-error-icon">!</div>
+            <p id="player-error-text">No se pudo reproducir el canal.</p>
+            <div class="player-error-actions">
+              <button id="player-retry-btn" class="ios-pill-btn primary small" type="button">Reintentar</button>
+              <button id="player-switch-mode-btn" class="ios-pill-btn small" type="button">Probar Proxy/Directo</button>
+              <button id="player-copy-url-btn" class="ios-pill-btn small hidden" type="button">Copiar URL</button>
+              <button id="player-error-next-btn" class="ios-pill-btn small" type="button">Siguiente canal</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="player-body-scroll">
+          <!-- Información del canal -->
+          <div class="player-channel-card">
+            <div id="player-logo-wrap" class="player-logo-wrap"></div>
+            <div class="player-channel-meta">
+              <h2 id="player-channel-name">Nombre del canal</h2>
+              <p id="player-channel-sub">País · Categoría</p>
+              <div id="player-badges" class="player-badges"></div>
+            </div>
+          </div>
+
+          <!-- Barra de acciones rápidas -->
+          <div class="player-controls-bar">
+            <button id="ctrl-prev" class="ctrl-btn" type="button" aria-label="Canal anterior">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <rect x="4" y="5" width="2.5" height="14" rx="1"></rect>
+                <polygon points="19,5 8,12 19,19"></polygon>
+              </svg>
+              <span>Anterior</span>
+            </button>
+            <button id="ctrl-play" class="ctrl-btn ctrl-btn-primary" type="button" aria-label="Reproducir o pausar">
+              <svg id="ctrl-play-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+                <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+              </svg>
+              <span id="ctrl-play-label">Pausa</span>
+            </button>
+            <button id="ctrl-mute" class="ctrl-btn" type="button" aria-label="Silenciar">
+              <svg id="ctrl-mute-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <span id="ctrl-mute-label">Audio</span>
+            </button>
+            <button id="ctrl-pip" class="ctrl-btn" type="button" aria-label="Picture in Picture">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="14" rx="2.5"></rect>
+                <rect x="12" y="10" width="7" height="5" rx="1" fill="currentColor"></rect>
+              </svg>
+              <span>PiP</span>
+            </button>
+            <button id="ctrl-airplay" class="ctrl-btn hidden" type="button" aria-label="AirPlay">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"></path>
+                <polygon points="12 15 17 21 7 21 12 15" fill="currentColor"></polygon>
+              </svg>
+              <span>AirPlay</span>
+            </button>
+            <button id="ctrl-fullscreen" class="ctrl-btn" type="button" aria-label="Pantalla completa">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <polyline points="9 21 3 21 3 15"></polyline>
+                <line x1="21" y1="3" x2="14" y2="10"></line>
+                <line x1="3" y1="21" x2="10" y2="14"></line>
+              </svg>
+              <span>Full</span>
+            </button>
+            <button id="ctrl-next" class="ctrl-btn" type="button" aria-label="Siguiente canal">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <polygon points="5,5 16,12 5,19"></polygon>
+                <rect x="17.5" y="5" width="2.5" height="14" rx="1"></rect>
+              </svg>
+              <span>Siguiente</span>
+            </button>
+          </div>
+
+          <div class="player-route-bar">
+            <span id="player-route-label" class="route-pill">Ruta: Automática</span>
+            <button id="player-toggle-proxy-btn" class="route-toggle-btn" type="button">Cambiar Proxy / Directo</button>
+          </div>
+
+          <!-- Canales relacionados -->
+          <div class="related-block">
+            <div class="settings-group-title">CANALES RELACIONADOS</div>
+            <div id="player-related-list" class="inset-grouped"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- BOTTOM SHEET: PAÍSES -->
+      <div id="country-sheet" class="bottom-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="Seleccionar país">
+        <div class="bottom-sheet">
+          <div class="sheet-grabber-bar"><span class="sheet-grabber"></span></div>
+          <div class="bottom-sheet-header">
+            <h3>Países</h3>
+            <button class="sheet-done-btn" data-close-sheet="country-sheet" type="button">Listo</button>
+          </div>
+          <div class="sheet-search-wrap">
+            <div class="ios-search-field">
+              <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <circle cx="11" cy="11" r="7"></circle>
+                <line x1="20" y1="20" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input id="country-search-input" type="search" placeholder="Buscar país…" autocomplete="off">
+            </div>
+          </div>
+          <div id="country-sheet-list" class="bottom-sheet-scroll"></div>
+        </div>
+      </div>
+
+      <!-- BOTTOM SHEET: CATEGORÍAS -->
+      <div id="category-sheet" class="bottom-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="Seleccionar categoría">
+        <div class="bottom-sheet">
+          <div class="sheet-grabber-bar"><span class="sheet-grabber"></span></div>
+          <div class="bottom-sheet-header">
+            <h3>Categorías</h3>
+            <button class="sheet-done-btn" data-close-sheet="category-sheet" type="button">Listo</button>
+          </div>
+          <div id="category-sheet-list" class="bottom-sheet-scroll"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/hls.min.js"></script>
+  <script src="vendor/dash.all.min.js"></script>
+  <script src="vendor/qrcode.min.js"></script>
+  <script src="m3u.js"></script>
+  <script src="player.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
