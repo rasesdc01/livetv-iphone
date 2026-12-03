@@ -43,4 +43,20 @@ La app detecta automáticamente si no hay backend `/api/proxy` disponible y func
 2. Ve a **Settings → Pages → Build and deployment → Deploy from a branch** (`main` / `/ (root)`).
 3. Abre la URL HTTPS de GitHub Pages en Safari de tu iPhone y añádela a la pantalla de inicio.
 
-> **Nota**: En modo estático (GitHub Pages sobre HTTPS), Safari bloqueará streams `http://` antiguos o servidores sin CORS; en modo local con `server.py` el proxy incluido resuelve ambos casos automáticamente.
+> **Nota**: En modo estático (GitHub Pages sobre HTTPS), Safari bloqueará streams `http://` antiguos o servidores sin CORS; en modo local con `server.py` o con el proxy de Cloudflare Workers incluido el proxy resuelve ambos casos automáticamente.
+
+---
+
+## 3. Proxy HTTPS gratis en Cloudflare Workers (Wi-Fi y datos móviles 24/7)
+
+La carpeta [`worker/`](./worker) incluye un proxy HLS/DASH listo para Cloudflare Workers (plan gratuito) que permite ver canales `http://` y evitar bloqueos CORS desde GitHub Pages en cualquier red (Wi-Fi o datos móviles) sin tener tu Mac encendida:
+
+```bash
+cd worker
+npx wrangler login
+npx wrangler deploy
+```
+
+1. Al terminar el despliegue, Wrangler te dará una URL HTTPS como `https://livetv-proxy.<tu-usuario>.workers.dev`.
+2. Abre LiveTV en tu iPhone → pestaña **Ajustes** → **Proxy HTTPS en la nube (Cloudflare Worker)**, pega la URL y pulsa **Guardar y probar**.
+3. *(Opcional)* Si quieres que quede preconfigurada para cualquier dispositivo sin pegarla manualmente, coloca esa URL en `DEFAULT_REMOTE_PROXY_URL` al inicio de `app.js` y haz `git push`.

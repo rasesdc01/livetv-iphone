@@ -2,12 +2,14 @@
   'use strict';
 
   const DEFAULT_PLAYLIST_URL = 'https://iptv-org.github.io/iptv/index.m3u';
+  const DEFAULT_REMOTE_PROXY_URL = '';
   const STORAGE_KEYS = {
     favorites: 'livetv_v1_favorites',
     recents: 'livetv_v1_recents',
     theme: 'livetv_v1_theme',
     streamMode: 'livetv_v1_stream_mode',
     playlistUrl: 'livetv_v1_playlist_url',
+    proxyUrl: 'livetv_v1_proxy_url',
     desktopExpanded: 'livetv_v1_desktop_expanded',
   };
 
@@ -90,8 +92,10 @@
     theme: localStorage.getItem(STORAGE_KEYS.theme) || 'dark',
     streamMode: localStorage.getItem(STORAGE_KEYS.streamMode) || 'auto',
     playlistUrl: localStorage.getItem(STORAGE_KEYS.playlistUrl) || DEFAULT_PLAYLIST_URL,
+    proxyUrl: localStorage.getItem(STORAGE_KEYS.proxyUrl) || DEFAULT_REMOTE_PROXY_URL,
     desktopExpanded: localStorage.getItem(STORAGE_KEYS.desktopExpanded) === '1',
     hasLocalBackend: false,
+    proxyType: 'none', // 'none' | 'local' | 'remote'
     lanUrl: window.location.origin,
     filters: {
       query: '',
@@ -179,6 +183,9 @@
     streamModeSegmented: document.getElementById('stream-mode-segmented'),
     streamModeSegButtons: Array.from(document.querySelectorAll('#stream-mode-segmented .seg-btn')),
     proxyStatusDesc: document.getElementById('proxy-status-desc'),
+    remoteProxyInput: document.getElementById('remote-proxy-input'),
+    saveProxyBtn: document.getElementById('save-proxy-btn'),
+    clearProxyBtn: document.getElementById('clear-proxy-btn'),
     statChannels: document.getElementById('stat-channels'),
     statCountries: document.getElementById('stat-countries'),
     statCategories: document.getElementById('stat-categories'),
@@ -541,6 +548,37 @@
     }
   }
 
+  function normalizeProxyBase(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      let cleanPath = parsed.pathname.replace(/\/+$/, '');
+      cleanPath = cleanPath.replace(/\/api\/(proxy|info|playlist)$/i, '');
+      return `${parsed.origin}${cleanPath}`.replace(/\/+$/, '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function probeProxy(baseUrl, timeoutMs = 4000) {
+    const prefix = baseUrl ? baseUrl.replace(/\/+$/, '') : '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${prefix}/api/info`, { signal: controller.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const info = await res.json();
+      if (info && info.proxy === true) return info;
+      return null;
+    } catch (_) {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+
   function updateStreamModeUI() {
     window.LivePlayer.setMode(state.streamMode);
     let activeIdx = 0;
@@ -551,19 +589,24 @@
     });
     updateSegmentedThumb(els.streamModeSegmented, activeIdx, els.streamModeSegButtons.length);
 
-    if (state.hasLocalBackend) {
+    if (state.proxyType === 'local') {
       els.proxyStatusDesc.textContent =
         'Servidor proxy local activo (/api/proxy). Modo Inteligente evita bloqueos CORS y reproduce streams HTTP en iPhone y escritorio.';
+    } else if (state.proxyType === 'remote') {
+      els.proxyStatusDesc.textContent =
+        `Proxy HTTPS en la nube activo (${state.proxyUrl}). Reproduce canales HTTP y evita bloqueos CORS desde Wi-Fi o datos móviles.`;
     } else {
       els.proxyStatusDesc.textContent =
-        'Modo estático (sin servidor Python). Reproduce streams HTTPS directos con soporte CORS.';
+        'Modo estático (sin proxy). Reproduce streams HTTPS directos con soporte CORS. Configura abajo tu Cloudflare Worker para ver canales HTTP en Wi-Fi o datos.';
     }
   }
 
   async function initServerInfo() {
     state.hasLocalBackend = false;
+    state.proxyType = 'none';
     state.lanUrl = window.location.href.split('#')[0];
     window.LivePlayer.setHasProxy(false);
+    window.LivePlayer.setProxyBaseUrl('');
 
     const host = (window.location.hostname || '').toLowerCase();
     const isKnownStaticHost =
@@ -572,23 +615,32 @@
       host.endsWith('.pages.dev') ||
       host.endsWith('.vercel.app');
 
+    let connected = false;
     if (!isKnownStaticHost) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2000);
-      try {
-        const res = await fetch('/api/info', { signal: controller.signal, cache: 'no-store' });
-        clearTimeout(timer);
-        if (res.ok) {
-          const info = await res.json();
-          if (info && info.proxy === true) {
-            state.hasLocalBackend = true;
-            state.lanUrl = info.lan_url || window.location.href.split('#')[0];
-            window.LivePlayer.setHasProxy(true);
-          }
-        }
-      } catch (_) {
-        clearTimeout(timer);
+      const localInfo = await probeProxy('', 2000);
+      if (localInfo) {
+        state.hasLocalBackend = true;
+        state.proxyType = 'local';
+        state.lanUrl = localInfo.lan_url || window.location.href.split('#')[0];
+        window.LivePlayer.setHasProxy(true);
+        connected = true;
       }
+    }
+
+    const normalizedRemote = normalizeProxyBase(state.proxyUrl);
+    if (!connected && normalizedRemote) {
+      const remoteInfo = await probeProxy(normalizedRemote, 4000);
+      if (remoteInfo) {
+        state.hasLocalBackend = true;
+        state.proxyType = 'remote';
+        state.proxyUrl = normalizedRemote;
+        window.LivePlayer.setProxyBaseUrl(normalizedRemote);
+        window.LivePlayer.setHasProxy(true);
+      }
+    }
+
+    if (els.remoteProxyInput) {
+      els.remoteProxyInput.value = state.proxyUrl || '';
     }
 
     if (els.installUrlText) {
@@ -606,12 +658,25 @@
     els.exploreLivePill.textContent = 'Cargando…';
 
     const targetUrl = state.playlistUrl || DEFAULT_PLAYLIST_URL;
-    const fetchUrl = state.hasLocalBackend
-      ? `/api/playlist?url=${encodeURIComponent(targetUrl)}&refresh=${forceRefresh ? '1' : '0'}`
-      : targetUrl;
+    let fetchUrl = targetUrl;
+    let fallbackProxyPlaylistUrl = '';
+
+    if (state.proxyType === 'local') {
+      fetchUrl = `/api/playlist?url=${encodeURIComponent(targetUrl)}&refresh=${forceRefresh ? '1' : '0'}`;
+    } else if (state.proxyType === 'remote' && state.proxyUrl) {
+      const remotePlaylistUrl = `${state.proxyUrl}/api/playlist?url=${encodeURIComponent(targetUrl)}`;
+      if (targetUrl !== DEFAULT_PLAYLIST_URL && !targetUrl.startsWith('https://')) {
+        fetchUrl = remotePlaylistUrl;
+      } else {
+        fallbackProxyPlaylistUrl = remotePlaylistUrl;
+      }
+    }
 
     try {
-      const res = await fetch(fetchUrl, { cache: forceRefresh ? 'no-store' : 'default' });
+      let res = await fetch(fetchUrl, { cache: forceRefresh ? 'no-store' : 'default' });
+      if (!res.ok && fallbackProxyPlaylistUrl) {
+        res = await fetch(fallbackProxyPlaylistUrl, { cache: 'no-store' });
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       const parsed = window.M3UParser.parse(text);
@@ -1007,7 +1072,8 @@
       return;
     }
     els.playerToggleProxyBtn.classList.remove('hidden');
-    els.playerRouteLabel.textContent = viaProxy ? 'Ruta: Proxy local' : 'Ruta: Directo';
+    const proxyName = state.proxyType === 'remote' ? 'Proxy nube' : 'Proxy local';
+    els.playerRouteLabel.textContent = viaProxy ? `Ruta: ${proxyName}` : 'Ruta: Directo';
   }
 
   function renderRelatedChannels(channel) {
@@ -1382,6 +1448,48 @@
     loadPlaylist(true);
   });
 
+  if (els.saveProxyBtn) {
+    els.saveProxyBtn.addEventListener('click', async () => {
+      const normalized = normalizeProxyBase(els.remoteProxyInput ? els.remoteProxyInput.value : '');
+      if (!normalized) {
+        showToast('Ingresa una URL https:// válida del Worker');
+        return;
+      }
+      if (window.location.protocol === 'https:' && !normalized.startsWith('https://')) {
+        showToast('Usa una URL https:// para evitar bloqueo mixto');
+        return;
+      }
+      els.saveProxyBtn.disabled = true;
+      showToast('Probando conexión con el proxy…');
+      const info = await probeProxy(normalized, 5000);
+      els.saveProxyBtn.disabled = false;
+
+      if (!info) {
+        showToast('No respondió /api/info en esa URL');
+        return;
+      }
+
+      state.proxyUrl = normalized;
+      localStorage.setItem(STORAGE_KEYS.proxyUrl, normalized);
+      if (els.remoteProxyInput) els.remoteProxyInput.value = normalized;
+      await initServerInfo();
+      if (state.currentChannel) {
+        window.LivePlayer.play(state.currentChannel);
+      }
+      showToast('Proxy HTTPS conectado');
+    });
+  }
+
+  if (els.clearProxyBtn) {
+    els.clearProxyBtn.addEventListener('click', async () => {
+      localStorage.removeItem(STORAGE_KEYS.proxyUrl);
+      state.proxyUrl = DEFAULT_REMOTE_PROXY_URL;
+      if (els.remoteProxyInput) els.remoteProxyInput.value = state.proxyUrl;
+      await initServerInfo();
+      showToast('Proxy remoto quitado');
+    });
+  }
+
   // Controles del reproductor y Mini-Player
   els.playerMinimizeBtn.addEventListener('click', minimizePlayer);
   els.playerGrabber.addEventListener('click', () => {
@@ -1526,7 +1634,7 @@
     const nextUseProxy = !window.LivePlayer.currentViaProxy;
     if (nextUseProxy) {
       window.LivePlayer.play(state.currentChannel, { forceProxy: true });
-      showToast('Probando vía Proxy local');
+      showToast(state.proxyType === 'remote' ? 'Probando vía Proxy nube' : 'Probando vía Proxy local');
     } else {
       const prevMode = window.LivePlayer.mode;
       window.LivePlayer.setMode('direct');

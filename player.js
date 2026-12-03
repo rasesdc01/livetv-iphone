@@ -7,6 +7,7 @@
       this.hls = null;
       this.dash = null;
       this.hasProxy = false;
+      this.proxyBaseUrl = '';
       this.mode = 'auto'; // 'auto' | 'proxy' | 'direct'
       this.currentChannel = null;
       this.currentViaProxy = false;
@@ -45,6 +46,11 @@
       this.hasProxy = Boolean(flag);
     }
 
+    setProxyBaseUrl(url) {
+      const cleaned = String(url || '').trim().replace(/\/+$/, '');
+      this.proxyBaseUrl = cleaned;
+    }
+
     setMode(mode) {
       if (mode === 'auto' || mode === 'proxy' || mode === 'direct') {
         this.mode = mode;
@@ -62,7 +68,7 @@
       params.set('url', target);
       if (channel.userAgent) params.set('ua', channel.userAgent);
       if (channel.referrer) params.set('ref', channel.referrer);
-      return '/api/proxy?' + params.toString();
+      return `${this.proxyBaseUrl}/api/proxy?${params.toString()}`;
     }
 
     shouldUseProxy(channel) {
