@@ -2,7 +2,7 @@
   'use strict';
 
   const DEFAULT_PLAYLIST_URL = 'https://iptv-org.github.io/iptv/index.m3u';
-  const DEFAULT_REMOTE_PROXY_URL = '';
+  const DEFAULT_REMOTE_PROXY_URL = 'https://livetv-proxy.livetv-proxy.workers.dev';
   const STORAGE_KEYS = {
     favorites: 'livetv_v1_favorites',
     recents: 'livetv_v1_recents',
