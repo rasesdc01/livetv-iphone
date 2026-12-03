@@ -120,12 +120,25 @@ function validateRemoteUrl(rawUrl) {
   return parsed;
 }
 
+const ALLOWED_MEDIA_EXT_RE = /\.(m3u8|m3u|ts|m4s|mp4|aac|mp3|key|vtt|mpd)$/i;
+
+function extractMediaExt(targetUrl) {
+  try {
+    const m = new URL(targetUrl).pathname.match(ALLOWED_MEDIA_EXT_RE);
+    return m ? `.${m[1].toLowerCase()}` : '';
+  } catch {
+    return '';
+  }
+}
+
 function buildWorkerProxyUrl(workerOrigin, targetUrl, ua = '', ref = '') {
   const params = new URLSearchParams();
   params.set('url', targetUrl);
   if (ua) params.set('ua', ua);
   if (ref) params.set('ref', ref);
-  return `${workerOrigin}/api/proxy?${params.toString()}`;
+  const ext = extractMediaExt(targetUrl);
+  const suffix = ext ? `/stream${ext}` : '';
+  return `${workerOrigin}/api/proxy${suffix}?${params.toString()}`;
 }
 
 /**
@@ -159,7 +172,7 @@ export function rewriteHlsManifest(text, baseUrl, workerOrigin, ua = '', ref = '
   return outLines.join('\n') + '\n';
 }
 
-function buildUpstreamHeaders(request, ua, ref) {
+function buildUpstreamHeaders(request, ua, ref, allowRange = true) {
   const headers = new Headers();
   headers.set('User-Agent', ua || DEFAULT_UA);
   headers.set('Accept', '*/*');
@@ -174,12 +187,23 @@ function buildUpstreamHeaders(request, ua, ref) {
     }
   }
 
+  // iOS AVPlayer probes playlists with "Range: bytes=0-1". Forwarding that for a manifest
+  // returns a 2-byte fragment that cannot be rewritten, so only forward Range for media segments.
   const range = request.headers.get('Range');
-  if (range) {
+  if (range && allowRange) {
     headers.set('Range', range);
   }
 
   return headers;
+}
+
+function pathLooksLikeManifest(raw) {
+  try {
+    const p = new URL(raw).pathname.toLowerCase();
+    return p.endsWith('.m3u8') || p.endsWith('.m3u');
+  } catch {
+    return false;
+  }
 }
 
 function looksLikeManifest(targetUrl, finalUrl, contentType, contentLengthHeader) {
@@ -273,50 +297,65 @@ async function handleProxy(request, reqUrl) {
   const ua = reqUrl.searchParams.get('ua') || '';
   const ref = reqUrl.searchParams.get('ref') || '';
   const targetUrl = targetParsed.toString();
-  const upstreamHeaders = buildUpstreamHeaders(request, ua, ref);
+  const targetIsManifest = pathLooksLikeManifest(targetUrl);
+
+  const doFetch = (allowRange, method) =>
+    fetch(targetUrl, {
+      method,
+      headers: buildUpstreamHeaders(request, ua, ref, allowRange),
+      redirect: 'follow',
+    });
 
   let upstreamResp;
   try {
-    upstreamResp = await fetch(targetUrl, {
-      method: request.method,
-      headers: upstreamHeaders,
-      redirect: 'follow',
-    });
+    // Manifests are always fetched in full (GET, no Range) so they can be rewritten.
+    upstreamResp = await doFetch(!targetIsManifest, targetIsManifest ? 'GET' : request.method);
   } catch (err) {
     return jsonResponse({ error: `Error al conectar con el stream: ${err.message}` }, 502);
   }
 
-  const finalUrl = upstreamResp.url || targetUrl;
+  let finalUrl = upstreamResp.url || targetUrl;
   try {
     validateRemoteUrl(finalUrl);
   } catch (err) {
     return jsonResponse({ error: err.message }, 403);
   }
 
-  const contentType = upstreamResp.headers.get('Content-Type') || 'application/octet-stream';
-  const contentLength = upstreamResp.headers.get('Content-Length');
+  let contentType = upstreamResp.headers.get('Content-Type') || 'application/octet-stream';
+  let contentLength = upstreamResp.headers.get('Content-Length');
+  let isManifest = upstreamResp.ok && looksLikeManifest(targetUrl, finalUrl, contentType, contentLength);
 
-  if (
-    request.method === 'GET' &&
-    upstreamResp.ok &&
-    looksLikeManifest(targetUrl, finalUrl, contentType, contentLength)
-  ) {
+  // If a forwarded Range turned out to hit a manifest (detected via Content-Type), refetch it in full.
+  if (isManifest && (upstreamResp.status === 206 || request.method === 'HEAD') && !targetIsManifest) {
+    try {
+      upstreamResp = await doFetch(false, 'GET');
+      finalUrl = upstreamResp.url || targetUrl;
+      validateRemoteUrl(finalUrl);
+      contentType = upstreamResp.headers.get('Content-Type') || contentType;
+      contentLength = upstreamResp.headers.get('Content-Length');
+      isManifest = upstreamResp.ok;
+    } catch (err) {
+      return jsonResponse({ error: `Error al conectar con el stream: ${err.message}` }, 502);
+    }
+  }
+
+  if (isManifest) {
     const text = await upstreamResp.text();
     const stripped = text.replace(/^\uFEFF/, '').trimStart();
     if (stripped.startsWith('#EXTM3U')) {
       const workerOrigin = reqUrl.origin;
       const rewritten = rewriteHlsManifest(text, finalUrl, workerOrigin, ua, ref);
-      return new Response(rewritten, {
+      return new Response(request.method === 'HEAD' ? null : rewritten, {
         status: 200,
         headers: corsHeaders({
-          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Content-Type': 'application/vnd.apple.mpegurl',
           'Cache-Control': 'no-store',
         }),
       });
     }
 
-    return new Response(text, {
-      status: upstreamResp.status,
+    return new Response(request.method === 'HEAD' ? null : text, {
+      status: upstreamResp.status === 206 ? 200 : upstreamResp.status,
       headers: corsHeaders({
         'Content-Type': contentType,
         'Cache-Control': 'no-store',
@@ -363,7 +402,7 @@ export default {
       return handlePlaylist(request, reqUrl);
     }
 
-    if (pathname === '/api/proxy') {
+    if (pathname === '/api/proxy' || pathname.startsWith('/api/proxy/')) {
       return handleProxy(request, reqUrl);
     }
 

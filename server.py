@@ -144,6 +144,18 @@ def build_opener(use_tolerant_ssl: bool) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(*handlers)
 
 
+MEDIA_EXT_RE = re.compile(r"\.(m3u8|m3u|ts|m4s|mp4|aac|mp3|key|vtt|mpd)$", re.IGNORECASE)
+
+
+def _extract_media_ext(target_url: str) -> str:
+    try:
+        path = urllib.parse.urlparse(target_url).path
+        match = MEDIA_EXT_RE.search(path)
+        return f".{match.group(1).lower()}" if match else ""
+    except Exception:
+        return ""
+
+
 def build_proxy_url(target_url: str, ua: str = "", ref: str = "", public_origin: str = "") -> str:
     params = [("url", target_url)]
     if ua:
@@ -151,7 +163,9 @@ def build_proxy_url(target_url: str, ua: str = "", ref: str = "", public_origin:
     if ref:
         params.append(("ref", ref))
     prefix = public_origin.rstrip("/") if public_origin else ""
-    return f"{prefix}/api/proxy?" + urllib.parse.urlencode(params)
+    ext = _extract_media_ext(target_url)
+    suffix = f"/stream{ext}" if ext else ""
+    return f"{prefix}/api/proxy{suffix}?" + urllib.parse.urlencode(params)
 
 
 def rewrite_hls_manifest(
@@ -291,7 +305,7 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/playlist":
             self.handle_api_playlist(parsed.query)
             return
-        if path == "/api/proxy":
+        if path == "/api/proxy" or path.startswith("/api/proxy/"):
             self.handle_api_proxy(parsed.query)
             return
 
@@ -365,14 +379,25 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
         }
         if ref:
             req_headers["Referer"] = ref
-        if "Range" in self.headers:
+        # iOS AVPlayer sondea las listas con "Range: bytes=0-1"; reenviarlo en un manifiesto devuelve
+        # un fragmento de 2 bytes imposible de reescribir. Solo se reenvía Range para segmentos.
+        target_path_lower = urllib.parse.urlparse(target_url).path.lower()
+        target_is_manifest = target_path_lower.endswith(".m3u8") or target_path_lower.endswith(".m3u")
+        if "Range" in self.headers and not target_is_manifest:
             req_headers["Range"] = self.headers["Range"]
 
-        req = urllib.request.Request(target_url, headers=req_headers)
         opener = build_opener(use_tolerant_ssl=True)
 
+        def open_upstream(headers: Dict[str, str]):
+            return opener.open(urllib.request.Request(target_url, headers=headers), timeout=14)
+
         try:
-            resp = opener.open(req, timeout=14)
+            resp = open_upstream(req_headers)
+            # Si el Range cayó sobre un manifiesto (detectado por Content-Type), pedirlo completo
+            if getattr(resp, "status", 200) == 206 and "mpegurl" in resp.headers.get("Content-Type", "").lower():
+                resp.close()
+                no_range = {k: v for k, v in req_headers.items() if k != "Range"}
+                resp = open_upstream(no_range)
         except urllib.error.HTTPError as exc:
             self.send_error_text(exc.code if 400 <= exc.code < 600 else 502, f"Error upstream HTTP {exc.code}")
             return
@@ -388,13 +413,19 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
             path_lower = urllib.parse.urlparse(final_url).path.lower()
 
             if self.command == "HEAD":
-                self.send_response(status)
+                is_manifest_head = target_is_manifest or "mpegurl" in content_type_lower
+                self.send_response(200 if is_manifest_head else status)
                 self.send_cors_headers()
-                self.send_header("Content-Type", content_type)
-                if resp.headers.get("Content-Length"):
+                self.send_header(
+                    "Content-Type",
+                    "application/vnd.apple.mpegurl" if is_manifest_head else content_type,
+                )
+                if not is_manifest_head and resp.headers.get("Content-Length"):
                     self.send_header("Content-Length", resp.headers["Content-Length"])
-                if resp.headers.get("Accept-Ranges"):
+                if not is_manifest_head and resp.headers.get("Accept-Ranges"):
                     self.send_header("Accept-Ranges", resp.headers["Accept-Ranges"])
+                if is_manifest_head:
+                    self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
 
@@ -430,7 +461,7 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
                     ).encode("utf-8")
                     self.send_response(200)
                     self.send_cors_headers()
-                    self.send_header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+                    self.send_header("Content-Type", "application/vnd.apple.mpegurl")
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("Content-Length", str(len(rewritten)))
                     self.end_headers()
@@ -455,6 +486,10 @@ class LiveTVHandler(http.server.BaseHTTPRequestHandler):
                 val = resp.headers.get(hdr)
                 if val:
                     self.send_header(hdr, val)
+            if not resp.headers.get("Content-Length"):
+                # Sin longitud conocida: cerrar la conexión para delimitar el cuerpo en HTTP/1.1
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
 
             if first_chunk:

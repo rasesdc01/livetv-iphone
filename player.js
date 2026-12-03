@@ -13,6 +13,7 @@
       this.currentChannel = null;
       this.currentViaProxy = false;
       this.currentProxyKind = 'direct'; // 'direct' | 'local' | 'worker' | 'ip-fallback'
+      this.lastStreamUrl = '';
       this.watchdogTimer = null;
       this.retriedWithProxy = false;
       this.retriedWithIpProxy = false;
@@ -111,7 +112,14 @@
       if (channel.userAgent) params.set('ua', channel.userAgent);
       if (channel.referrer) params.set('ref', channel.referrer);
       const selected = this.selectProxyBase(target, forceIpProxy);
-      return `${selected.base}/api/proxy?${params.toString()}`;
+      let suffix = '';
+      try {
+        const m = new URL(target).pathname.match(/\.(m3u8|m3u|ts|m4s|mp4|aac|mp3|key|vtt|mpd)$/i);
+        if (m) suffix = `/stream.${m[1].toLowerCase()}`;
+      } catch (_) {}
+      if (!suffix && channel.format === 'hls') suffix = '/stream.m3u8';
+      else if (!suffix && channel.format === 'dash') suffix = '/stream.mpd';
+      return `${selected.base}/api/proxy${suffix}?${params.toString()}`;
     }
 
     shouldUseProxy(channel) {
@@ -234,6 +242,7 @@
       }
 
       const streamUrl = useProxy ? this.buildProxyUrl(channel, undefined, Boolean(options.forceIpProxy)) : channel.url;
+      this.lastStreamUrl = streamUrl;
 
       this._updateMediaSession(channel);
       this.callbacks.onState('loading', { viaProxy: useProxy, proxyKind: this.currentProxyKind });
@@ -442,10 +451,41 @@
         return;
       }
       this.clearWatchdog();
+      const viaProxy = this.currentViaProxy;
+      const proxyKind = this.currentProxyKind;
+      const failedUrl = this.lastStreamUrl;
       this.callbacks.onState('error', {
         message: 'No se pudo reproducir el canal en este momento.',
-        viaProxy: this.currentViaProxy,
+        viaProxy,
+        proxyKind,
       });
+
+      if (viaProxy && failedUrl && typeof fetch === 'function') {
+        this._diagnoseProxyError(failedUrl, sessionId, viaProxy, proxyKind);
+      }
+    }
+
+    async _diagnoseProxyError(url, sessionId, viaProxy, proxyKind) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const res = await fetch(url, { method: 'HEAD', cache: 'no-store', signal: controller.signal });
+        clearTimeout(timer);
+        if (sessionId !== this.playSession) return;
+        let msg = '';
+        if (res.status === 403) {
+          msg = 'El servidor de origen del canal bloqueó el acceso (HTTP 403: geo-bloqueo o enlace privado en iptv-org).';
+        } else if (res.status === 404 || res.status === 410) {
+          msg = 'Este canal está fuera de línea en su servidor de origen (HTTP 404: enlace caído en iptv-org).';
+        } else if (res.status === 400) {
+          msg = 'El servidor de origen rechazó la transmisión (HTTP 400: protocolo o token vencido).';
+        } else if (res.status === 502 || res.status === 504 || res.status === 530) {
+          msg = 'El servidor de origen del canal no responde o está fuera de línea en este momento.';
+        }
+        if (msg) {
+          this.callbacks.onState('error', { message: msg, viaProxy, proxyKind });
+        }
+      } catch (_) {}
     }
 
     _setupMediaSessionActions() {
